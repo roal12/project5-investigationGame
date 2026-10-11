@@ -619,7 +619,7 @@ async function generateCaseInBackground({ reservedId, userId, difficulty, comman
     שמור בקפידה על העובדות שנמסרות לך (זירה, שעה, שמות, תפקידים) בלי לשנות אותן.
     החזר רק JSON תקין ללא טקסט נוסף.`;
 
-    const runSection = async (label, prompt) => {
+    const runSection = async (label, prompt, extraParams = {}) => {
       const sectionStart = performance.now();
       try {
         // Most section builders (commander/briefing/suspects/evidence) return a
@@ -634,6 +634,7 @@ async function generateCaseInBackground({ reservedId, userId, difficulty, comman
         const aiResponse = await openai.chat.completions.create({
           model: NVIDIA_TEXT_MODEL,
           temperature: 0.7,
+          ...extraParams,
           messages: [
             { role: 'system', content: systemContent },
             { role: 'user', content: userContent },
@@ -646,6 +647,16 @@ async function generateCaseInBackground({ reservedId, userId, difficulty, comman
         const usageExtra = usage
           ? ` prompt_tokens=${usage.prompt_tokens} completion_tokens=${usage.completion_tokens} total_tokens=${usage.total_tokens} finish_reason=${finishReason}`
           : '';
+
+        // A length-truncated response is almost never valid JSON - treat it the
+        // same as a parse failure (fall back) instead of letting parseAiCasePayload
+        // throw on a half-written object, so the log clearly shows why.
+        if (finishReason === 'length') {
+          logTiming(label, sectionStart, `${usageExtra} status=truncated`);
+          console.error(`⚠️ AI section "${label}" was truncated at the token limit, will fall back.`);
+          return null;
+        }
+
         const parsed = parseAiCasePayload(raw);
         logTiming(label, sectionStart, usageExtra);
         return parsed;
@@ -726,7 +737,23 @@ async function generateCaseInBackground({ reservedId, userId, difficulty, comman
       runSection('section commander/backstory', buildCommanderAndBackstoryPrompt(skeleton, difficulty, commanderPersonality)),
       runSection('section briefingDetails', buildBriefingDetailsPrompt(skeleton, difficulty)),
       runSection('section suspects', buildSuspectsDetailPrompt(skeleton, difficulty)),
-      runSection('section evidence', buildEvidencePrompt(skeleton, difficulty)),
+      // reasoning_effort: 'low' is a gpt-oss-family inference parameter (confirmed
+      // accepted by the configured NVIDIA_TEXT_MODEL as of this change - see
+      // Stage 3 measurement notes). It cuts the model's internal chain-of-thought
+      // token budget without touching the prompt, item count, or JSON structure -
+      // measured completion_tokens for this section dropped from ~4500-7900 to
+      // ~1100-1350 with it set, which is what was actually driving this section's
+      // latency (not prompt size or field count). If NVIDIA_TEXT_MODEL is ever
+      // swapped for a non-gpt-oss model that rejects this field (see
+      // NVIDIA_TEXT_MODEL EOL memory - NVIDIA retires text models without notice),
+      // the existing catch below already falls back to static evidence, same as
+      // any other AI failure - no new failure mode.
+      // max_tokens is a generous safety net (observed usage ~1100-1350 completion
+      // tokens at reasoning_effort:'low' for 4-6 items), not the primary lever.
+      runSection('section evidence', buildEvidencePrompt(skeleton, difficulty), {
+        reasoning_effort: 'low',
+        max_tokens: 4096,
+      }),
     ]);
     logTiming('parallel-sections-total', parallelSectionsStart);
 
