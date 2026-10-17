@@ -496,7 +496,9 @@ router.post('/generate', authenticateToken, async (req, res) => {
     // שלו נשאר תקוע במערך ותופס סלוט לשווא. מתקנים את זה כאן לפני בדיקת הסלוטים, כך
     // שמחיקה ידנית של תיק תשתקף באתר מיד בפעם הבאה שמנסים לפתוח תיק חדש.
     if (user.activeCases.length > 0) {
-      const existingIds = await Case.find({ _id: { $in: user.activeCases } }).distinct('_id');
+      // Only 'active'/'generating' cases legitimately hold a slot - an id whose case is
+      // 'solved'/'failed' (a $pull that never ran) is stale too, not just a missing document.
+      const existingIds = await Case.find({ _id: { $in: user.activeCases }, status: { $in: ['active', 'generating'] } }).distinct('_id');
       const existingIdSet = new Set(existingIds.map((id) => id.toString()));
       const staleIds = user.activeCases.filter((id) => !existingIdSet.has(id.toString()));
 
