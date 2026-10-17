@@ -21,7 +21,7 @@ import {
   buildEvidencePrompt,
   applySuspectAlibiHebrewQa,
 } from '../caseFactory.js';
-import { generateEvidenceAssets } from '../services/evidenceAssets.js';
+import { generateEvidenceAssets, removeCaseEvidenceDir } from '../services/evidenceAssets.js';
 import {
   buildValidNameSet,
   deriveWritingProfile,
@@ -1037,6 +1037,13 @@ router.delete('/:id', authenticateToken, async (req, res) => {
     }
 
     await User.findByIdAndUpdate(req.user.userId, { $pull: { activeCases: deleted._id } });
+
+    // The DB delete already succeeded - a file cleanup failure must not fail the request.
+    try {
+      await removeCaseEvidenceDir(deleted._id);
+    } catch (cleanupError) {
+      console.error(`⚠️ Failed to remove evidence files for deleted case ${deleted._id}:`, cleanupError.code || cleanupError.message);
+    }
 
     res.json({ message: 'התיק נמחק' });
   } catch (error) {

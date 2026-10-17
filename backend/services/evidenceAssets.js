@@ -37,6 +37,21 @@ const ensureDirectory = async (dirPath) => {
 
 const buildPublicFileUrl = (caseId, filename) => `/generated-evidence/${caseId}/${filename}`;
 
+// Best-effort removal of one case's generated files. Only a 24-hex ObjectId is
+// accepted, and the resolved target must be strictly inside the evidence root
+// (never the root itself), so a bad id can never delete anything else.
+export const removeCaseEvidenceDir = async (caseId) => {
+  const id = `${caseId}`;
+  if (!/^[a-f0-9]{24}$/i.test(id)) return false;
+
+  const target = path.resolve(GENERATED_EVIDENCE_ROOT, id);
+  const rel = path.relative(GENERATED_EVIDENCE_ROOT, target);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+
+  await fs.rm(target, { recursive: true, force: true });
+  return true;
+};
+
 const HEIGHT_REPORT_SCRIPT = `<script>
   (function () {
     function reportHeight() {
